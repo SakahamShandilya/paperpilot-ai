@@ -1,7 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
+import { checkAndConsumeQuota } from "@/lib/quota";
 
 const MODEL_NAME = "gemini-3.5-flash-lite";
+
+function getTeacherKey(req: NextRequest): string {
+  const explicitKey = req.headers.get("x-teacher-key")?.trim();
+  if (explicitKey) {
+    return explicitKey.slice(0, 120);
+  }
+  const forwardedFor = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  const ip = forwardedFor || realIp || "local-teacher";
+  return `guest:${ip}`;
+}
 
 function extractJsonObject(raw: string) {
   const cleaned = raw
@@ -43,7 +55,7 @@ async function generateWithRetry(
 ) {
   let lastError: unknown;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     try {
       return await ai.models.generateContent({
         model: MODEL_NAME,
@@ -57,8 +69,8 @@ async function generateWithRetry(
       if (!isRetryableError(err)) {
         throw err;
       }
-      if (attempt < 2) {
-        await sleep(1500 * (attempt + 1));
+      if (attempt < 3) {
+        await sleep(1200 * (attempt + 1));
       }
     }
   }
@@ -73,6 +85,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "GEMINI_API_KEY is missing in environment variables." },
         { status: 500 }
+      );
+    }
+
+    const teacherKey = getTeacherKey(req);
+    const quota = await checkAndConsumeQuota(teacherKey);
+
+    if (!quota.allowed) {
+      return NextResponse.json(
+        {
+          error:
+            "Aaj ki 3 free paper limit poori ho chuki hai. Unlimited papers ke liye Monthly (₹200) ya Yearly (₹2,000) plan lein.",
+          code: "QUOTA_EXCEEDED",
+          quota,
+        },
+        { status: 402 }
       );
     }
 
@@ -136,7 +163,10 @@ Return ONLY valid JSON with this exact shape:
     const rawText = response.text || "";
     const parsed = extractJsonObject(rawText);
 
-    return NextResponse.json(parsed);
+    return NextResponse.json({
+      ...parsed,
+      quota,
+    });
   } catch (err: unknown) {
     const message =
       err instanceof Error ? err.message : "Failed to scan and parse question paper.";

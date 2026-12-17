@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 
 type SectionType = "mcq" | "tick" | "match" | "general";
@@ -21,6 +21,29 @@ interface SectionBlock {
   questions: QuestionItem[];
   matchLeft: string[];
   matchRight: string[];
+}
+
+interface QuotaInfo {
+  allowed: boolean;
+  planType: "free" | "monthly" | "yearly";
+  dailyCount: number;
+  remaining: number;
+  limit: number;
+}
+
+function getOrCreateTeacherKey(): string {
+  if (typeof window === "undefined") return "server-default";
+  const storageKey = "paperpilot_teacher_key";
+  let existing = window.localStorage.getItem(storageKey);
+  if (!existing) {
+    const randomPart =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    existing = `teacher_${randomPart}`;
+    window.localStorage.setItem(storageKey, existing);
+  }
+  return existing;
 }
 
 function extractDominantColorFromDataUrl(
@@ -94,6 +117,10 @@ function extractDominantColorFromDataUrl(
 }
 
 export default function CreateScanPaperPage() {
+  const [teacherKey, setTeacherKey] = useState<string>("");
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
+  const [showUpgradeModal, setShowUpgradeModal] = useState<boolean>(false);
+  const [selectedPlan, setSelectedPlan] = useState<"monthly" | "yearly">("monthly");
   const [headerImageUrl, setHeaderImageUrl] = useState<string>("");
   const [themeColor, setThemeColor] = useState<string>("#2e7d32");
   const [matchHeaderStyle, setMatchHeaderStyle] = useState<boolean>(true);
@@ -102,6 +129,11 @@ export default function CreateScanPaperPage() {
   const [sections, setSections] = useState<SectionBlock[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [paying, setPaying] = useState<boolean>(false);
+
+  useEffect(() => {
+    setTeacherKey(getOrCreateTeacherKey());
+  }, []);
 
   const activeAccent = matchHeaderStyle ? themeColor : "#1e293b";
 
@@ -139,19 +171,26 @@ export default function CreateScanPaperPage() {
       return;
     }
 
+    const activeTeacherKey = teacherKey || getOrCreateTeacherKey();
     setLoading(true);
+
     try {
       const formData = new FormData();
       files.forEach((f) => formData.append("images", f));
 
       const res = await fetch("/api/scan", {
         method: "POST",
+        headers: {
+          "x-teacher-key": activeTeacherKey,
+        },
         body: formData,
       });
 
       const rawBody = await res.text();
       let data: {
         error?: string | { code?: number; message?: string; status?: string };
+        code?: string;
+        quota?: QuotaInfo;
         sections?: Array<{
           title?: string;
           type?: string;
@@ -173,6 +212,20 @@ export default function CreateScanPaperPage() {
         throw new Error(
           `Server returned non-JSON response (HTTP ${res.status}).`
         );
+      }
+
+      if (data.quota) {
+        setQuota(data.quota);
+      }
+
+      if (res.status === 402 || data.code === "QUOTA_EXCEEDED") {
+        setShowUpgradeModal(true);
+        setErrorMsg(
+          typeof data.error === "string"
+            ? data.error
+            : "Aaj ki 3 free paper limit poori ho chuki hai."
+        );
+        return;
       }
 
       if (!res.ok) {
@@ -227,6 +280,114 @@ export default function CreateScanPaperPage() {
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadRazorpayScript = (): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (
+        typeof window !== "undefined" &&
+        (window as unknown as { Razorpay?: unknown }).Razorpay
+      ) {
+        resolve(true);
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  };
+
+  const handleUpgradeCheckout = async () => {
+    setErrorMsg("");
+    setPaying(true);
+
+    try {
+      const activeTeacherKey = teacherKey || getOrCreateTeacherKey();
+      const scriptLoaded = await loadRazorpayScript();
+      if (!scriptLoaded) {
+        throw new Error(
+          "Razorpay checkout script load nahi ho paya. Internet check karein."
+        );
+      }
+
+      const orderRes = await fetch("/api/payment/create-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          planType: selectedPlan,
+          teacherKey: activeTeacherKey,
+        }),
+      });
+
+      const orderData = await orderRes.json();
+      if (!orderRes.ok || !orderData?.orderId) {
+        throw new Error(orderData?.error || "Payment order create nahi ho paya.");
+      }
+
+      const RazorpayConstructor = (
+        window as unknown as {
+          Razorpay: new (options: Record<string, unknown>) => {
+            open: () => void;
+          };
+        }
+      ).Razorpay;
+
+      const rzp = new RazorpayConstructor({
+        key: orderData.keyId,
+        amount: orderData.amount,
+        currency: orderData.currency || "INR",
+        name: "PaperPilot AI",
+        description:
+          selectedPlan === "monthly"
+            ? "Monthly Unlimited Plan (₹200/month)"
+            : "Yearly Unlimited Plan (₹2,000/year)",
+        order_id: orderData.orderId,
+        theme: { color: "#2563eb" },
+        handler: async (response: {
+          razorpay_order_id: string;
+          razorpay_payment_id: string;
+          razorpay_signature: string;
+        }) => {
+          const verifyRes = await fetch("/api/payment/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ...response,
+              teacherKey: activeTeacherKey,
+              planType: selectedPlan,
+            }),
+          });
+
+          const verifyData = await verifyRes.json();
+          if (!verifyRes.ok || !verifyData?.success) {
+            setErrorMsg(verifyData?.error || "Payment verify nahi ho paya.");
+            setPaying(false);
+            return;
+          }
+
+          if (verifyData.quota) {
+            setQuota(verifyData.quota);
+          }
+          setShowUpgradeModal(false);
+          setErrorMsg("");
+          setPaying(false);
+        },
+        modal: {
+          ondismiss: () => {
+            setPaying(false);
+          },
+        },
+      });
+
+      rzp.open();
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Checkout start karne mein error aaya."
+      );
+      setPaying(false);
     }
   };
 
@@ -323,9 +484,24 @@ export default function CreateScanPaperPage() {
           </Link>
           <span className="text-slate-300">|</span>
           <span className="text-sm font-medium">Paper Scanner & Formatter</span>
+          {quota && (
+            <span className="rounded-full bg-slate-100 border px-2.5 py-0.5 text-xs font-medium text-slate-700">
+              {quota.planType === "free"
+                ? `Free Today: ${quota.dailyCount}/${quota.limit}`
+                : `Pro (${quota.planType}): Unlimited`}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-sm">
+          <button
+            type="button"
+            onClick={() => setShowUpgradeModal(true)}
+            className="rounded border border-emerald-600 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+          >
+            Upgrade Plan (₹200/mo)
+          </button>
+
           <span className="text-slate-600 font-medium">Font Size:</span>
           <button
             type="button"
@@ -365,6 +541,93 @@ export default function CreateScanPaperPage() {
           </button>
         </div>
       </div>
+
+      {/* Upgrade Plans Modal (₹200/month & ₹2,000/year) */}
+      {showUpgradeModal && (
+        <div className="print:hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl space-y-4 border">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Unlimited Papers Plan
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Free plan mein roz 3 papers milte hain. Unlimited ke liye plan chunein:
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUpgradeModal(false)}
+                className="text-slate-400 hover:text-slate-700 text-sm font-semibold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedPlan("monthly")}
+                className={`rounded-lg border p-3 text-left transition ${
+                  selectedPlan === "monthly"
+                    ? "border-blue-600 bg-blue-50"
+                    : "border-slate-200 bg-white"
+                }`}
+              >
+                <div className="text-xs font-semibold text-blue-700">Monthly</div>
+                <div className="text-xl font-bold text-slate-900 mt-1">₹200</div>
+                <div className="text-[11px] text-slate-600">per month • Unlimited</div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSelectedPlan("yearly")}
+                className={`rounded-lg border p-3 text-left transition ${
+                  selectedPlan === "yearly"
+                    ? "border-blue-600 bg-blue-50"
+                    : "border-slate-200 bg-white"
+                }`}
+              >
+                <div className="text-xs font-semibold text-emerald-700">Yearly</div>
+                <div className="text-xl font-bold text-slate-900 mt-1">₹2,000</div>
+                <div className="text-[11px] text-slate-600">per year • Unlimited</div>
+              </button>
+            </div>
+
+            <div className="rounded-lg bg-slate-50 border p-3 text-xs text-slate-600 space-y-1">
+              <div>
+                Selected:{" "}
+                <strong className="text-slate-900">
+                  {selectedPlan === "monthly" ? "Monthly — ₹200" : "Yearly — ₹2,000"}
+                </strong>
+              </div>
+              <div>
+                Razorpay checkout (UPI / Card / Netbanking) ke zariye payment verify hote hi unlimited papers turant unlock ho jaayenge.
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowUpgradeModal(false)}
+                className="rounded border px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={paying}
+                onClick={handleUpgradeCheckout}
+                className="rounded bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {paying
+                  ? "Opening Checkout..."
+                  : `Continue with ${selectedPlan === "monthly" ? "₹200" : "₹2,000"}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="mx-auto max-w-6xl p-4 grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Upload & Header Theme Panel */}
@@ -482,8 +745,17 @@ export default function CreateScanPaperPage() {
           </button>
 
           {errorMsg && (
-            <div className="rounded border border-red-300 bg-red-50 p-2.5 text-xs text-red-700 break-words">
-              {errorMsg}
+            <div className="rounded border border-red-300 bg-red-50 p-2.5 text-xs text-red-700 break-words space-y-1.5">
+              <div>{errorMsg}</div>
+              {errorMsg.includes("3 free paper limit") && (
+                <button
+                  type="button"
+                  onClick={() => setShowUpgradeModal(true)}
+                  className="rounded bg-red-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-800"
+                >
+                  View ₹200 / ₹2,000 Plans
+                </button>
+              )}
             </div>
           )}
         </div>
