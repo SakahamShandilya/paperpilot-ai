@@ -1,164 +1,145 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 
-interface ScanImageInput {
-  imageBase64: string;
-  mimeType: string;
+const MODEL_NAME = "gemini-3.5-flash-lite";
+
+function extractJsonObject(raw: string) {
+  const cleaned = raw
+    .replace(/```json\s*/gi, "")
+    .replace(/```\s*/g, "")
+    .trim();
+
+  const firstBrace = cleaned.indexOf("{");
+  const lastBrace = cleaned.lastIndexOf("}");
+
+  if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+    throw new Error(
+      `Model did not return a valid JSON object. Preview: ${cleaned.slice(0, 120)}`
+    );
+  }
+
+  const jsonSlice = cleaned.slice(firstBrace, lastBrace + 1);
+  return JSON.parse(jsonSlice);
+}
+
+function isRetryableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("503") ||
+    msg.includes("UNAVAILABLE") ||
+    msg.includes("429") ||
+    msg.includes("RESOURCE_EXHAUSTED") ||
+    msg.includes("high demand")
+  );
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateWithRetry(
+  ai: GoogleGenAI,
+  contents: Array<string | { inlineData: { data: string; mimeType: string } }>
+) {
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents,
+        config: {
+          responseMimeType: "application/json",
+        },
+      });
+    } catch (err) {
+      lastError = err;
+      if (!isRetryableError(err)) {
+        throw err;
+      }
+      if (attempt < 2) {
+        await sleep(1500 * (attempt + 1));
+      }
+    }
+  }
+
+  throw lastError;
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const schoolName: string = body?.schoolName || "";
-
-    let images: ScanImageInput[] = [];
-    if (Array.isArray(body?.images) && body.images.length > 0) {
-      images = body.images.filter(
-        (img: unknown): img is ScanImageInput =>
-          typeof img === "object" &&
-          img !== null &&
-          typeof (img as ScanImageInput).imageBase64 === "string" &&
-          typeof (img as ScanImageInput).mimeType === "string"
-      );
-    } else if (
-      typeof body?.imageBase64 === "string" &&
-      typeof body?.mimeType === "string"
-    ) {
-      images = [{ imageBase64: body.imageBase64, mimeType: body.mimeType }];
-    }
-
-    if (images.length === 0) {
-      return NextResponse.json(
-        { error: "Please select at least one question paper image." },
-        { status: 400 }
-      );
-    }
-
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json(
-        { error: "GEMINI_API_KEY is not configured." },
+        { error: "GEMINI_API_KEY is missing in environment variables." },
         { status: 500 }
       );
     }
 
-    const ai = new GoogleGenAI({ apiKey });
+    const formData = await req.formData();
+    const files = formData.getAll("images") as File[];
 
-    const prompt = `You are a school examination paper digitizer. Read all ${images.length} image(s) in order from page 1 to the last page.
-
-Extract the exam metadata and the question paper body separately using these exact markers:
-
-[[SCHOOL]]: <school name if shown, else "">
-[[ADDRESS]]: <address/cluster/block/district if shown, else "">
-[[EXAM]]: <exam name if shown, else "">
-[[SUBJECT]]: <subject if shown, else "">
-[[CLASS]]: <class if shown, else "">
-[[MM]]: <maximum marks if shown, else "">
-[[TIME]]: <time allowed if shown, else "">
-[[INSTRUCTIONS]]: <only real general instructions separated by " ; " if shown, else "">
-[[PAPER_START]]
-<write ONLY the sections, headings, and questions in order here>
-[[PAPER_END]]
-
-Formatting rules for [[PAPER_START]] ... [[PAPER_END]]:
-- Never output words like PAPER_BODY_START, PAPER_BODY_END, [[PAPER_START]], [[PAPER_END]], or [[...]] inside the paper or instructions.
-- Do NOT repeat school name, address, exam name, subject, class, MM, time, or general instructions inside the paper body.
-- Put section or question group headings on their own line (for example: "Q.1 Choose the correct answer").
-- If a section heading or question has marks like (5) or [5], put them cleanly at the end of that line as [5].
-- For Match the Following questions: put the heading on its own line, and put each row pair on its own line separated by " || " like:
-  1. Left Item || Right Item
-- For MCQ options: put each option starting with (a), (b), (c), (d) clearly separated by " | " on a line right below its question, like:
-  (a) Option 1 | (b) Option 2 | (c) Option 3 | (d) Option 4
-- For True / False or Correct / Incorrect questions: put the section heading on its own line, and put each statement on its own line starting with its number (e.g. "1. Statement text").
-- For fill-in-the-blanks, use clean underscores like "______" and never use backslashes or pipes like "\\_|_".
-- Do NOT use symbols like *, #, **, __, ~, •, ✦, or emojis anywhere in the paper body.`;
-
-    const parts: Array<
-      | { inlineData: { data: string; mimeType: string } }
-      | { text: string }
-    > = images.map((img) => ({
-      inlineData: {
-        data: img.imageBase64,
-        mimeType: img.mimeType,
-      },
-    }));
-
-    parts.push({ text: prompt });
-
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash-lite",
-      contents: [
-        {
-          role: "user",
-          parts,
-        },
-      ],
-    });
-
-    const rawOutput = response.text || "";
-    if (!rawOutput.trim()) {
+    if (!files || files.length === 0) {
       return NextResponse.json(
-        { error: "Could not extract text from the uploaded image(s)." },
-        { status: 422 }
+        { error: "Please upload at least one page image." },
+        { status: 400 }
       );
     }
 
-    function extractMarker(markerName: string): string {
-      const match = rawOutput.match(
-        new RegExp(`\\[\\[${markerName}\\]\\]:\\s*(.*)`, "i")
-      );
-      if (!match) return "";
-      const val = match[1].trim();
-      if (/^paper_body_(start|end)$/i.test(val) || /^\[\[.*\]\]$/.test(val)) {
-        return "";
-      }
-      return val;
-    }
-
-    const bodyMatch = rawOutput.match(
-      /\[\[PAPER_START\]\]([\s\S]*?)\[\[PAPER_END\]\]/i
+    const imageParts = await Promise.all(
+      files.map(async (file) => {
+        const bytes = Buffer.from(await file.arrayBuffer());
+        return {
+          inlineData: {
+            data: bytes.toString("base64"),
+            mimeType: file.type || "image/jpeg",
+          },
+        };
+      })
     );
-    const paper = (bodyMatch ? bodyMatch[1] : rawOutput)
-      .replace(/\[\[[A-Z_]+\]\]:?[^\n]*/gi, "")
-      .replace(/PAPER_BODY_(START|END)/gi, "")
-      .trim();
 
-    if (!paper) {
-      return NextResponse.json(
-        { error: "Could not extract questions from the uploaded image(s)." },
-        { status: 422 }
-      );
+    const prompt = `Extract the exam questions cleanly from these ${files.length} uploaded page images in order.
+Do NOT invent extra metadata lines like Exam/Class/Subject/Time/MM unless they are part of a question.
+Do NOT output markdown bullets or dashes outside JSON.
+Classify each section's "type" as one of:
+- "mcq" (for multiple choice questions: put question in "text" and options in "options": ["(a) ...", "(b) ...", "(c) ...", "(d) ..."])
+- "tick" (for tick/cross or true/false statements: put each statement in "text")
+- "match" (for match the following: put left items in "matchLeft" and right items in "matchRight")
+- "general" (for fill in the blanks, short answers, or standard questions)
+
+Also provide "sectionMarks" for the section if shown (e.g. "5"), and keep individual question "marks" empty ("") when a section has sub-parts with uniform marks.
+
+Return ONLY valid JSON with this exact shape:
+{
+  "sections": [
+    {
+      "title": "Q.1 CHOOSE THE CORRECT ANSWER",
+      "type": "mcq",
+      "sectionMarks": "5",
+      "questions": [
+        {
+          "number": "I",
+          "text": "Question text here",
+          "options": ["(a) Option 1", "(b) Option 2", "(c) Option 3", "(d) Option 4"],
+          "marks": ""
+        }
+      ],
+      "matchLeft": [],
+      "matchRight": []
     }
+  ]
+}`;
 
-    const rawInstructions = extractMarker("INSTRUCTIONS");
-    const instructions = rawInstructions
-      ? rawInstructions
-          .split(/\s*;\s*/)
-          .map((s) => s.trim())
-          .filter(
-            (s) =>
-              Boolean(s) &&
-              !/^paper_body_(start|end)$/i.test(s) &&
-              !/^\[\[.*\]\]$/.test(s)
-          )
-      : [];
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await generateWithRetry(ai, [...imageParts, prompt]);
 
-    return NextResponse.json({
-      paper,
-      meta: {
-        schoolName: schoolName || extractMarker("SCHOOL"),
-        address: extractMarker("ADDRESS"),
-        exam: extractMarker("EXAM"),
-        subject: extractMarker("SUBJECT"),
-        className: extractMarker("CLASS"),
-        marks: extractMarker("MM"),
-        duration: extractMarker("TIME"),
-        instructions,
-      },
-    });
+    const rawText = response.text || "";
+    const parsed = extractJsonObject(rawText);
+
+    return NextResponse.json(parsed);
   } catch (err: unknown) {
     const message =
-      err instanceof Error ? err.message : "Failed to scan question paper.";
+      err instanceof Error ? err.message : "Failed to scan and parse question paper.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
