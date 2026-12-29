@@ -9,6 +9,26 @@ type TestRequestBody = {
   strictSyllabusOnly?: boolean;
 };
 
+type GeneratedQuestion = {
+  id: number;
+  type: "mcq" | "short" | "long";
+  marks: number;
+  question: string;
+  options?: string[];
+  answer: string;
+};
+
+type GeminiResponse = {
+  error?: { message?: string };
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string }>;
+    };
+  }>;
+};
+
+const MODELS_TO_TRY = ["gemini-3.5-flash", "gemini-2.5-flash"];
+
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as TestRequestBody;
@@ -16,7 +36,10 @@ export async function POST(req: Request) {
     const standard = (body.standard || "Class 10").trim();
     const subject = (body.subject || "Science").trim();
     const syllabus = (body.syllabus || "").trim();
-    const questionCount = Math.min(Math.max(Number(body.questionCount) || 5, 3), 15);
+    const questionCount = Math.min(
+      Math.max(Number(body.questionCount) || 5, 3),
+      15
+    );
     const strictSyllabusOnly = body.strictSyllabusOnly !== false;
 
     if (!syllabus) {
@@ -65,25 +88,44 @@ export async function POST(req: Request) {
 }`,
     ].join("\n\n");
 
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-        apiKey
-      )}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.3,
-          },
-        }),
-      }
-    );
+    let geminiRes: Response | null = null;
+    let geminiData: GeminiResponse | null = null;
 
-    const geminiData = await geminiRes.json();
-    if (!geminiRes.ok) {
+    for (const modelName of MODELS_TO_TRY) {
+      geminiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+          apiKey
+        )}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0.3,
+            },
+          }),
+        }
+      );
+
+      geminiData = (await geminiRes.json()) as GeminiResponse;
+      if (geminiRes.ok) {
+        break;
+      }
+
+      const msg = String(geminiData?.error?.message || "");
+      const isModelUnavailable =
+        msg.includes("no longer available") ||
+        msg.includes("not found") ||
+        msg.includes("not supported");
+
+      if (!isModelUnavailable) {
+        break;
+      }
+    }
+
+    if (!geminiRes || !geminiRes.ok) {
       return NextResponse.json(
         { error: geminiData?.error?.message || "Gemini API error aaya." },
         { status: 502 }
@@ -93,7 +135,7 @@ export async function POST(req: Request) {
     const rawText =
       geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
     const cleaned = rawText.replace(/^```json\s*|\s*```$/g, "").trim();
-    const parsed = JSON.parse(cleaned);
+    const parsed = JSON.parse(cleaned) as { questions?: GeneratedQuestion[] };
 
     if (!Array.isArray(parsed.questions)) {
       return NextResponse.json(
@@ -107,7 +149,9 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         error:
-          err instanceof Error ? err.message : "Test generate karne mein error aaya.",
+          err instanceof Error
+            ? err.message
+            : "Test generate karne mein error aaya.",
       },
       { status: 500 }
     );
