@@ -49,6 +49,7 @@ function isAllTopicsRequest(syllabus: string): boolean {
   const normalized = syllabus.trim().toLowerCase();
   return [
     "all",
+    "full",
     "all topics",
     "all chapters",
     "full syllabus",
@@ -223,30 +224,32 @@ export async function POST(req: Request) {
 
     for (let i = 0; i < MODELS_TO_TRY.length; i++) {
       const modelName = MODELS_TO_TRY[i];
+      const endpoint =
+        "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)" +
+        encodeURIComponent(modelName) +
+        ":generateContent?key=" +
+        encodeURIComponent(apiKey);
 
-      geminiRes = await fetch(
-        `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){modelName}:generateContent?key=${encodeURIComponent(
-          apiKey
-        )}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.35,
-              maxOutputTokens: 8192,
-            },
-          }),
-        }
-      );
+      geminiRes = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0.35,
+            maxOutputTokens: 8192,
+          },
+        }),
+      });
 
       const rawBodyText = await geminiRes.text();
       try {
         geminiData = JSON.parse(rawBodyText) as GeminiResponse;
       } catch {
-        errors.push(`${modelName}: Non-JSON response (${rawBodyText.slice(0, 120)})`);
+        errors.push(
+          `${modelName}: Non-JSON response (${rawBodyText.slice(0, 120)})`
+        );
         if (i < MODELS_TO_TRY.length - 1) {
           await sleep(600);
           continue;
