@@ -28,9 +28,9 @@ type GeminiResponse = {
 };
 
 const MODELS_TO_TRY = [
+  "gemini-3.8-flash",
   "gemini-3.5-flash",
   "gemini-2.5-flash",
-  "gemini-2.0-flash",
 ];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -96,6 +96,7 @@ export async function POST(req: Request) {
 
     let geminiRes: Response | null = null;
     let geminiData: GeminiResponse | null = null;
+    const errors: string[] = [];
 
     for (let i = 0; i < MODELS_TO_TRY.length; i++) {
       const modelName = MODELS_TO_TRY[i];
@@ -122,7 +123,10 @@ export async function POST(req: Request) {
         break;
       }
 
-      const msg = String(geminiData?.error?.message || "").toLowerCase();
+      const rawMsg = String(geminiData?.error?.message || "Unknown Gemini error");
+      errors.push(`${modelName}: ${rawMsg}`);
+
+      const msg = rawMsg.toLowerCase();
       const isRetryable =
         geminiRes.status === 429 ||
         geminiRes.status === 503 ||
@@ -137,13 +141,18 @@ export async function POST(req: Request) {
       }
 
       if (i < MODELS_TO_TRY.length - 1) {
-        await sleep(500);
+        await sleep(600);
       }
     }
 
     if (!geminiRes || !geminiRes.ok) {
       return NextResponse.json(
-        { error: geminiData?.error?.message || "Gemini API error aaya." },
+        {
+          error:
+            errors[errors.length - 1] ||
+            geminiData?.error?.message ||
+            "Gemini API error aaya.",
+        },
         { status: 502 }
       );
     }
