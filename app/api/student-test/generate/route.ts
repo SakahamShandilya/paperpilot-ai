@@ -68,7 +68,11 @@ function getDefaultBoardSyllabus(
   const c = standard.toLowerCase();
   const s = subject.toLowerCase();
 
-  if (b.includes("cbse") && (c.includes("10") || c.includes("x")) && (s.includes("math") || s.includes("maths"))) {
+  if (
+    b.includes("cbse") &&
+    (c.includes("10") || c.includes("x")) &&
+    (s.includes("math") || s.includes("maths"))
+  ) {
     return [
       "Real Numbers",
       "Polynomials",
@@ -88,6 +92,39 @@ function getDefaultBoardSyllabus(
   }
 
   return `Complete official ${board} ${standard} ${subject} curriculum chapters and core topics.`;
+}
+
+function extractQuestionsFromText(rawText: string): GeneratedQuestion[] | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+
+  const stripped = trimmed
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  const candidates = [stripped];
+  const firstBrace = stripped.indexOf("{");
+  const lastBrace = stripped.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(stripped.slice(firstBrace, lastBrace + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as {
+        questions?: GeneratedQuestion[];
+      };
+      if (Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+        return parsed.questions;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  return null;
 }
 
 export async function POST(req: Request) {
@@ -148,7 +185,7 @@ export async function POST(req: Request) {
         : "",
       `Syllabus:\n${effectiveSyllabus}`,
       `For short, long, and case_study questions, provide detailed multi-step solutions in "steps" (Given, Formula/Concept, Calculation/Derivation, Conclusion) — NEVER collapse a long answer into one single line.`,
-      `Return ONLY valid JSON (no markdown fences) with this exact shape:
+      `Return ONLY valid JSON (no markdown fences, no extra prose) with this exact shape:
 {
   "questions": [
     {
@@ -188,7 +225,7 @@ export async function POST(req: Request) {
       const modelName = MODELS_TO_TRY[i];
 
       geminiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+        `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){modelName}:generateContent?key=${encodeURIComponent(
           apiKey
         )}`,
         {
@@ -199,12 +236,27 @@ export async function POST(req: Request) {
             generationConfig: {
               responseMimeType: "application/json",
               temperature: 0.35,
+              maxOutputTokens: 8192,
             },
           }),
         }
       );
 
-      geminiData = (await geminiRes.json()) as GeminiResponse;
+      const rawBodyText = await geminiRes.text();
+      try {
+        geminiData = JSON.parse(rawBodyText) as GeminiResponse;
+      } catch {
+        errors.push(`${modelName}: Non-JSON response (${rawBodyText.slice(0, 120)})`);
+        if (i < MODELS_TO_TRY.length - 1) {
+          await sleep(600);
+          continue;
+        }
+        return NextResponse.json(
+          { error: "Gemini API se invalid response aaya. Dobara try karein." },
+          { status: 502 }
+        );
+      }
+
       if (geminiRes.ok) {
         break;
       }
@@ -244,18 +296,20 @@ export async function POST(req: Request) {
     }
 
     const rawText =
-      geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-    const cleaned = rawText.replace(/^```json\s*|\s*```$/g, "").trim();
-    const parsed = JSON.parse(cleaned) as { questions?: GeneratedQuestion[] };
+      geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const questions = extractQuestionsFromText(rawText);
 
-    if (!Array.isArray(parsed.questions)) {
+    if (!questions) {
       return NextResponse.json(
-        { error: "AI response valid questions format mein nahi aaya." },
-        { status: 500 }
+        {
+          error:
+            "AI response poora JSON nahi ban paya (30+ questions mein output cut ho gaya). Thodi der baad dobara try karein.",
+        },
+        { status: 502 }
       );
     }
 
-    return NextResponse.json({ questions: parsed.questions });
+    return NextResponse.json({ questions });
   } catch (err: unknown) {
     return NextResponse.json(
       {
