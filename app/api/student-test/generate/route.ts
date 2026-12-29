@@ -40,7 +40,10 @@ type GeminiResponse = {
 
 const MODELS_TO_TRY = [
   "gemini-3.5-flash-lite",
+  "gemini-3.5-flash-lite",
   "gemini-3.8-flash",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash",
 ];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -247,7 +250,7 @@ export async function POST(req: Request) {
         clearTimeout(timeoutId);
         errors.push(`${modelName}: ${describeFetchError(fetchErr)}`);
         if (i < MODELS_TO_TRY.length - 1) {
-          await sleep(150);
+          await sleep(600 + Math.floor(Math.random() * 600));
         }
         continue;
       } finally {
@@ -260,7 +263,7 @@ export async function POST(req: Request) {
       } catch {
         errors.push(`${modelName}: Non-JSON response`);
         if (i < MODELS_TO_TRY.length - 1) {
-          await sleep(150);
+          await sleep(600 + Math.floor(Math.random() * 600));
           continue;
         }
         return NextResponse.json(
@@ -291,7 +294,7 @@ export async function POST(req: Request) {
       }
 
       if (i < MODELS_TO_TRY.length - 1) {
-        await sleep(150);
+        await sleep(600 + Math.floor(Math.random() * 600));
       }
     }
 
