@@ -115,7 +115,13 @@ export default function TestYourselfPage() {
         }),
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { error?: string; questions?: GeneratedQuestion[] } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        throw new Error("Server timeout ya network error aaya (30 questions mein zyada time lag gaya). Please dobara try karein.");
+      }
       if (!res.ok) {
         throw new Error(data?.error || "Paper generate nahi ho paya.");
       }
