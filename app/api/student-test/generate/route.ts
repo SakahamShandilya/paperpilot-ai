@@ -40,8 +40,6 @@ type GeminiResponse = {
 
 const MODELS_TO_TRY = [
   "gemini-3.5-flash-lite",
-  "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
   "gemini-3.8-flash",
   "gemini-3.5-flash",
 ];
@@ -230,7 +228,7 @@ export async function POST(req: Request) {
       const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(modelName) + ":generateContent?key=" + encodeURIComponent(apiKey);
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 12000);
+      const timeoutId = setTimeout(() => controller.abort(), 18000);
 
       try {
         geminiRes = await fetch(endpoint, {
