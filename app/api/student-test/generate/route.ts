@@ -129,6 +129,17 @@ function extractQuestionsFromText(rawText: string): GeneratedQuestion[] | null {
   return null;
 }
 
+function describeFetchError(err: unknown): string {
+  if (!(err instanceof Error)) return "Unknown network error";
+  const cause = (err as Error & { cause?: { code?: string; message?: string } })
+    .cause;
+  const code = cause?.code ? ` (${cause.code})` : "";
+  if (err.name === "AbortError") {
+    return `Request timed out after 45s${code}`;
+  }
+  return `${err.message || "Fetch failed"}${code}`;
+}
+
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as TestRequestBody;
@@ -221,7 +232,7 @@ export async function POST(req: Request) {
         encodeURIComponent(apiKey);
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 22000);
+      const timeoutId = setTimeout(() => controller.abort(), 45000);
 
       try {
         geminiRes = await fetch(endpoint, {
@@ -239,13 +250,9 @@ export async function POST(req: Request) {
         });
       } catch (fetchErr: unknown) {
         clearTimeout(timeoutId);
-        const msg =
-          fetchErr instanceof Error && fetchErr.name === "AbortError"
-            ? "Request timed out"
-            : "Network error";
-        errors.push(`${modelName}: ${msg}`);
+        errors.push(`${modelName}: ${describeFetchError(fetchErr)}`);
         if (i < MODELS_TO_TRY.length - 1) {
-          await sleep(300);
+          await sleep(500);
         }
         continue;
       } finally {
@@ -258,7 +265,7 @@ export async function POST(req: Request) {
       } catch {
         errors.push(`${modelName}: Non-JSON response`);
         if (i < MODELS_TO_TRY.length - 1) {
-          await sleep(300);
+          await sleep(500);
           continue;
         }
         return NextResponse.json(
@@ -289,7 +296,7 @@ export async function POST(req: Request) {
       }
 
       if (i < MODELS_TO_TRY.length - 1) {
-        await sleep(300);
+        await sleep(500);
       }
     }
 
@@ -297,7 +304,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error:
-            errors[errors.length - 1] ||
+            errors.join(" | ") ||
             geminiData?.error?.message ||
             "Gemini API error aaya.",
         },
