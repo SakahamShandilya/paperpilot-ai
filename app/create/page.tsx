@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 
-export default function CreatePaperHubPage() {
+export default function CreateGatewayPage() {
   const [teacherKey, setTeacherKey] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -32,7 +32,7 @@ export default function CreatePaperHubPage() {
         <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-4 shadow-sm">
           <h2 className="text-lg font-bold text-slate-900">Login Required</h2>
           <p className="text-sm text-slate-600">
-            Workspace kholne ke liye pehle mobile number ya Google se login karein.
+            Aage badhne ke liye mobile number ya Google se login karein.
           </p>
           <Link
             href="/login"
@@ -48,133 +48,80 @@ export default function CreatePaperHubPage() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <header className="bg-gradient-to-r from-indigo-700 via-blue-700 to-indigo-800 text-white px-6 py-4 shadow-sm">
-        <div className="mx-auto max-w-6xl flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-lg bg-white/15 flex items-center justify-center font-bold text-lg">
-              P
-            </div>
-            <div>
-              <h1 className="text-base sm:text-lg font-semibold leading-tight">
-                PaperPilot AI
-              </h1>
-              <p className="text-xs text-blue-100">Logged in: {teacherKey}</p>
-            </div>
+        <div className="mx-auto max-w-5xl flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-lg font-semibold">PaperPilot AI</h1>
+            <p className="text-xs text-blue-100">Active: {teacherKey}</p>
           </div>
-
           <div className="flex items-center gap-2">
             <Link
               href="/account"
-              className="rounded-lg bg-white/15 hover:bg-white/25 px-3.5 py-1.5 text-xs sm:text-sm font-medium transition"
+              className="rounded-lg bg-white/15 hover:bg-white/25 px-3.5 py-1.5 text-xs sm:text-sm font-medium"
             >
               Account
             </Link>
             <Link
               href="/"
-              className="rounded-lg bg-white/15 hover:bg-white/25 px-3.5 py-1.5 text-xs sm:text-sm font-medium transition"
+              className="rounded-lg bg-white/15 hover:bg-white/25 px-3.5 py-1.5 text-xs sm:text-sm font-medium"
             >
-              Back to Home
+              Home
             </Link>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl w-full flex-1 px-4 sm:px-6 py-12 flex flex-col items-center justify-center">
-        <div className="text-center max-w-2xl mb-10 space-y-2">
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            How Would You Like to Create Your Paper?
+      <main className="mx-auto max-w-5xl w-full flex-1 px-4 py-12 flex flex-col items-center justify-center">
+        <div className="text-center max-w-xl mb-10 space-y-2">
+          <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">
+            Kya Shuru Karna Hai?
           </h2>
           <p className="text-sm sm:text-base text-slate-600">
-            Select an option below to go directly to that workspace.
+            Teachers ke liye paper studio ya students ke liye syllabus practice.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm hover:shadow-md transition flex flex-col justify-between">
-            <div className="space-y-4">
-              <div className="h-10 w-10 rounded-xl bg-blue-50 text-blue-600 font-bold text-sm flex items-center justify-center">
-                01
-              </div>
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
-                  Option 01
-                </p>
-                <h3 className="text-lg font-bold text-slate-900">
-                  AI Topic Generator
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Enter topics, chapters, class, and marks so AI can generate a
-                  structured question paper automatically.
-                </p>
-              </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full">
+          <Link
+            href="/create/hub"
+            className="group bg-white rounded-2xl border border-slate-200 p-7 shadow-sm hover:shadow-md hover:border-blue-400 transition flex flex-col justify-between"
+          >
+            <div className="space-y-3">
+              <span className="inline-block rounded-lg bg-blue-50 text-blue-700 text-xs font-bold px-2.5 py-1">
+                MODE 01
+              </span>
+              <h3 className="text-xl font-bold text-slate-900">
+                Create Question Paper
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                AI Topic Generator, Scan Paper to PDF, aur Manual Question Builder
+                (3 options).
+              </p>
             </div>
-            <div className="pt-6">
-              <Link
-                href="/create/ai"
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700"
-              >
-                <span>Open AI Generator</span>
-                <span aria-hidden="true">-&gt;</span>
-              </Link>
-            </div>
-          </div>
+            <span className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 group-hover:translate-x-0.5 transition">
+              Open 3 Options →
+            </span>
+          </Link>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm hover:shadow-md transition flex flex-col justify-between">
-            <div className="space-y-4">
-              <div className="h-10 w-10 rounded-xl bg-blue-50 text-blue-600 font-bold text-sm flex items-center justify-center">
-                02
-              </div>
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
-                  Option 02
-                </p>
-                <h3 className="text-lg font-bold text-slate-900">
-                  Scan Paper to PDF
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Upload a photo of a printed or handwritten paper and convert it
-                  into a clean, print-ready PDF.
-                </p>
-              </div>
+          <Link
+            href="/create/test"
+            className="group bg-white rounded-2xl border border-slate-200 p-7 shadow-sm hover:shadow-md hover:border-emerald-400 transition flex flex-col justify-between"
+          >
+            <div className="space-y-3">
+              <span className="inline-block rounded-lg bg-emerald-50 text-emerald-700 text-xs font-bold px-2.5 py-1">
+                MODE 02
+              </span>
+              <h3 className="text-xl font-bold text-slate-900">
+                Test Yourself
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                CBSE / Standard / Subject aur apna syllabus daalein — AI sirf
+                usi syllabus se paper aur self-test banayega.
+              </p>
             </div>
-            <div className="pt-6">
-              <Link
-                href="/create/scan"
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700"
-              >
-                <span>Open Photo Scanner</span>
-                <span aria-hidden="true">-&gt;</span>
-              </Link>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm hover:shadow-md transition flex flex-col justify-between">
-            <div className="space-y-4">
-              <div className="h-10 w-10 rounded-xl bg-blue-50 text-blue-600 font-bold text-sm flex items-center justify-center">
-                03
-              </div>
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
-                  Option 03
-                </p>
-                <h3 className="text-lg font-bold text-slate-900">
-                  Manual Question Builder
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Type and arrange your own questions directly on laptop or phone
-                  to format into a clean PDF.
-                </p>
-              </div>
-            </div>
-            <div className="pt-6">
-              <Link
-                href="/create/manual"
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700"
-              >
-                <span>Open Manual Builder</span>
-                <span aria-hidden="true">-&gt;</span>
-              </Link>
-            </div>
-          </div>
+            <span className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 group-hover:translate-x-0.5 transition">
+              Start Syllabus Test →
+            </span>
+          </Link>
         </div>
       </main>
     </div>
