@@ -225,7 +225,7 @@ export async function POST(req: Request) {
     for (let i = 0; i < MODELS_TO_TRY.length; i++) {
       const modelName = MODELS_TO_TRY[i];
       const endpoint =
-        "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)" +
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
         encodeURIComponent(modelName) +
         ":generateContent?key=" +
         encodeURIComponent(apiKey);
