@@ -25,6 +25,27 @@ function normalizeAnswer(val: string): string {
     .replace(/\s+/g, " ");
 }
 
+function FormattedMathText({ text }: { text: string }) {
+  const cleaned = text.replace(/\*\*/g, "");
+  const parts = cleaned.split(/(\^[a-zA-Z0-9()+-]+)/g);
+
+  return (
+    <>
+      {parts.map((part, idx) => {
+        if (part.startsWith("^")) {
+          const exp = part.slice(1).replace(/^\((.*)\)$/, "$1");
+          return (
+            <sup key={idx} className="text-[0.72em] leading-none align-super">
+              {exp}
+            </sup>
+          );
+        }
+        return <React.Fragment key={idx}>{part}</React.Fragment>;
+      })}
+    </>
+  );
+}
+
 export default function TestYourselfPage() {
   const [studentName, setStudentName] = useState("");
   const [board, setBoard] = useState("CBSE");
@@ -151,8 +172,24 @@ export default function TestYourselfPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="bg-slate-900 text-white px-6 py-4">
+    <div className="min-h-screen bg-slate-50 text-slate-900 print:bg-white">
+      <style jsx global>{`
+        @media print {
+          .no-print {
+            display: none !important;
+          }
+          body {
+            background: #ffffff !important;
+          }
+          .print-paper {
+            box-shadow: none !important;
+            border: none !important;
+            padding: 0 !important;
+          }
+        }
+      `}</style>
+
+      <header className="no-print bg-slate-900 text-white px-6 py-4">
         <div className="mx-auto max-w-5xl flex items-center justify-between gap-4">
           <div>
             <h1 className="text-lg font-bold">Test Yourself</h1>
@@ -169,10 +206,10 @@ export default function TestYourselfPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-8 space-y-8">
+      <main className="mx-auto max-w-5xl px-4 py-8 space-y-8 print:py-0 print:px-0">
         <form
           onSubmit={handleGenerate}
-          className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5"
+          className="no-print bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5"
         >
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div>
@@ -333,7 +370,7 @@ export default function TestYourselfPage() {
         </form>
 
         {questions.length > 0 && (
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
+          <div className="print-paper bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -362,7 +399,7 @@ export default function TestYourselfPage() {
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-medium hover:bg-slate-50"
+                className="no-print rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-medium hover:bg-slate-50"
               >
                 Print Paper
               </button>
@@ -378,7 +415,7 @@ export default function TestYourselfPage() {
               return (
                 <div
                   key={q.id}
-                  className="space-y-3 border-b border-slate-100 pb-5"
+                  className="space-y-3 border-b border-slate-100 pb-5 break-inside-avoid"
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded bg-slate-100 text-slate-700 px-2 py-0.5 text-[11px] font-semibold uppercase">
@@ -393,7 +430,7 @@ export default function TestYourselfPage() {
                   </div>
 
                   <p className="text-sm font-semibold text-slate-900 whitespace-pre-line">
-                    Q{idx + 1}. {q.question}
+                    Q{idx + 1}. <FormattedMathText text={q.question} />
                   </p>
 
                   {q.type === "mcq" && q.options && q.options.length > 0 ? (
@@ -412,7 +449,9 @@ export default function TestYourselfPage() {
                               setUserAnswers((prev) => ({ ...prev, [q.id]: opt }))
                             }
                           />
-                          <span>{opt}</span>
+                          <span>
+                            <FormattedMathText text={opt} />
+                          </span>
                         </label>
                       ))}
                     </div>
@@ -424,7 +463,7 @@ export default function TestYourselfPage() {
                         setUserAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
                       }
                       placeholder="Apna step-by-step answer yahan likhein..."
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      className="no-print w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                     />
                   )}
 
@@ -442,8 +481,10 @@ export default function TestYourselfPage() {
                             {isMcqCorrect ? "Correct Answer" : "Wrong Answer"}
                           </p>
                           <p className="mt-0.5">
-                            Your Choice: {picked || "Not attempted"} | Model
-                            Answer: {q.answer}
+                            Your Choice:{" "}
+                            <FormattedMathText text={picked || "Not attempted"} /> |
+                            Model Answer:{" "}
+                            <FormattedMathText text={q.answer} />
                           </p>
                         </div>
                       ) : (
@@ -454,12 +495,14 @@ export default function TestYourselfPage() {
                           {q.steps && q.steps.length > 0 ? (
                             <ol className="list-decimal pl-5 space-y-1">
                               {q.steps.map((step, sIdx) => (
-                                <li key={sIdx}>{step}</li>
+                                <li key={sIdx}>
+                                  <FormattedMathText text={step} />
+                                </li>
                               ))}
                             </ol>
                           ) : null}
                           <p className="pt-1 font-semibold text-slate-900">
-                            Final Answer: {q.answer}
+                            Final Answer: <FormattedMathText text={q.answer} />
                           </p>
                         </div>
                       )}
@@ -469,7 +512,7 @@ export default function TestYourselfPage() {
               );
             })}
 
-            <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="no-print flex flex-wrap items-center justify-between gap-4">
               {submitted ? (
                 <p className="text-sm font-bold text-slate-900">
                   MCQ Score: {mcqScore} marks
