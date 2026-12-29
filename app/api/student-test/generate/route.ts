@@ -27,7 +27,13 @@ type GeminiResponse = {
   }>;
 };
 
-const MODELS_TO_TRY = ["gemini-3.5-flash", "gemini-2.5-flash"];
+const MODELS_TO_TRY = [
+  "gemini-3.5-flash",
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
+];
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function POST(req: Request) {
   try {
@@ -91,7 +97,9 @@ export async function POST(req: Request) {
     let geminiRes: Response | null = null;
     let geminiData: GeminiResponse | null = null;
 
-    for (const modelName of MODELS_TO_TRY) {
+    for (let i = 0; i < MODELS_TO_TRY.length; i++) {
+      const modelName = MODELS_TO_TRY[i];
+
       geminiRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
           apiKey
@@ -114,14 +122,22 @@ export async function POST(req: Request) {
         break;
       }
 
-      const msg = String(geminiData?.error?.message || "");
-      const isModelUnavailable =
+      const msg = String(geminiData?.error?.message || "").toLowerCase();
+      const isRetryable =
+        geminiRes.status === 429 ||
+        geminiRes.status === 503 ||
+        msg.includes("high demand") ||
+        msg.includes("overloaded") ||
         msg.includes("no longer available") ||
         msg.includes("not found") ||
         msg.includes("not supported");
 
-      if (!isModelUnavailable) {
+      if (!isRetryable) {
         break;
+      }
+
+      if (i < MODELS_TO_TRY.length - 1) {
+        await sleep(500);
       }
     }
 
