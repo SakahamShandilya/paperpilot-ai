@@ -39,6 +39,8 @@ type GeminiResponse = {
 
 const MODELS_TO_TRY = [
   "gemini-3.5-flash-lite",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
   "gemini-3.8-flash",
   "gemini-3.5-flash",
 ];
@@ -251,7 +253,7 @@ export async function POST(req: Request) {
           `${modelName}: Non-JSON response (${rawBodyText.slice(0, 120)})`
         );
         if (i < MODELS_TO_TRY.length - 1) {
-          await sleep(600);
+          await sleep(1200 * (i + 1));
           continue;
         }
         return NextResponse.json(
@@ -282,7 +284,7 @@ export async function POST(req: Request) {
       }
 
       if (i < MODELS_TO_TRY.length - 1) {
-        await sleep(600);
+        await sleep(1200 * (i + 1));
       }
     }
 
