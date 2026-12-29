@@ -13,6 +13,7 @@ type TestRequestBody = {
   syllabus?: string;
   paperFormat?: PaperFormatOption;
   questionCount?: number;
+  startId?: number;
   strictSyllabusOnly?: boolean;
   pyqInspired?: boolean;
 };
@@ -138,9 +139,10 @@ export async function POST(req: Request) {
     const rawSyllabus = (body.syllabus || "").trim();
     const paperFormat: PaperFormatOption = body.paperFormat || "mixed";
     const questionCount = Math.min(
-      Math.max(Number(body.questionCount) || 30, 30),
-      50
+      Math.max(Number(body.questionCount) || 10, 5),
+      20
     );
+    const startId = Math.max(Number(body.startId) || 1, 1);
     const strictSyllabusOnly = body.strictSyllabusOnly !== false;
     const pyqInspired = body.pyqInspired !== false;
 
@@ -169,11 +171,13 @@ export async function POST(req: Request) {
 
     const formatInstruction =
       paperFormat === "mixed"
-        ? "Create a balanced Mock Test Question Paper mixing mcq (1 mark), case_study (4 marks), short (2-3 marks), and long (5 marks)."
+        ? "Create a balanced Mock Test Question Paper batch mixing mcq (1 mark), case_study (4 marks), short (2-3 marks), and long (5 marks)."
         : `Every question must have type "${paperFormat}" matching ${board} ${standard} marking scheme.`;
 
     const prompt = [
-      `Create ${questionCount} exam practice questions for ${board} ${standard} (${subject}). Student name on paper: ${studentName}.`,
+      `Create ${questionCount} exam practice questions (numbering IDs from ${startId} to ${
+        startId + questionCount - 1
+      }) for ${board} ${standard} (${subject}). Student name on paper: ${studentName}.`,
       formatInstruction,
       strictSyllabusOnly
         ? "STRICT SYLLABUS LOCK: Use ONLY topics, chapters, and subtopics present in the Syllabus below. Do NOT include out-of-board or external topics."
@@ -185,32 +189,18 @@ export async function POST(req: Request) {
         ? "Model question phrasing, difficulty, and competency/application style after past board exam trends (PYQ-style mock questions; do not fabricate official exam year citations)."
         : "",
       `Syllabus:\n${effectiveSyllabus}`,
-      `For short, long, and case_study questions, provide detailed multi-step solutions in "steps" (Given, Formula/Concept, Calculation/Derivation, Conclusion) — NEVER collapse a long answer into one single line.`,
-      `Return ONLY valid JSON (no markdown fences, no extra prose) with this exact shape:
+      `For short, long, and case_study questions, provide concise multi-step solutions in "steps" (Given, Formula/Concept, Calculation, Conclusion). Use clean powers like x^2 or Unicode superscripts without markdown fences.`,
+      `Return ONLY valid JSON with this exact shape:
 {
   "questions": [
     {
-      "id": 1,
+      "id": ${startId},
       "type": "mcq",
       "marks": 1,
       "pyqTag": "PYQ-Style • Competency",
       "question": "string",
       "options": ["A) ...", "B) ...", "C) ...", "D) ..."],
       "answer": "A) ..."
-    },
-    {
-      "id": 2,
-      "type": "long",
-      "marks": 5,
-      "pyqTag": "PYQ-Style • Long Answer",
-      "question": "string",
-      "steps": [
-        "Step 1: Given values / definitions...",
-        "Step 2: Formula or theorem used...",
-        "Step 3: Substitution and simplification...",
-        "Step 4: Final verification..."
-      ],
-      "answer": "Final concise conclusion"
     }
   ]
 }`,
@@ -225,33 +215,50 @@ export async function POST(req: Request) {
     for (let i = 0; i < MODELS_TO_TRY.length; i++) {
       const modelName = MODELS_TO_TRY[i];
       const endpoint =
-        "https://generativelanguage.googleapis.com/v1beta/models/" +
+        "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)" +
         encodeURIComponent(modelName) +
         ":generateContent?key=" +
         encodeURIComponent(apiKey);
 
-      geminiRes = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.35,
-            maxOutputTokens: 8192,
-          },
-        }),
-      });
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 22000);
+
+      try {
+        geminiRes = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0.35,
+              maxOutputTokens: 4096,
+            },
+          }),
+        });
+      } catch (fetchErr: unknown) {
+        clearTimeout(timeoutId);
+        const msg =
+          fetchErr instanceof Error && fetchErr.name === "AbortError"
+            ? "Request timed out"
+            : "Network error";
+        errors.push(`${modelName}: ${msg}`);
+        if (i < MODELS_TO_TRY.length - 1) {
+          await sleep(300);
+        }
+        continue;
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
       const rawBodyText = await geminiRes.text();
       try {
         geminiData = JSON.parse(rawBodyText) as GeminiResponse;
       } catch {
-        errors.push(
-          `${modelName}: Non-JSON response (${rawBodyText.slice(0, 120)})`
-        );
+        errors.push(`${modelName}: Non-JSON response`);
         if (i < MODELS_TO_TRY.length - 1) {
-          await sleep(400);
+          await sleep(300);
           continue;
         }
         return NextResponse.json(
@@ -282,7 +289,7 @@ export async function POST(req: Request) {
       }
 
       if (i < MODELS_TO_TRY.length - 1) {
-        await sleep(400);
+        await sleep(300);
       }
     }
 
@@ -305,8 +312,7 @@ export async function POST(req: Request) {
     if (!questions) {
       return NextResponse.json(
         {
-          error:
-            "AI response poora JSON nahi ban paya (30+ questions mein output cut ho gaya). Thodi der baad dobara try karein.",
+          error: "AI response poora JSON nahi ban paya. Dobara try karein.",
         },
         { status: 502 }
       );
