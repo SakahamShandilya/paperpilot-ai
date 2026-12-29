@@ -1,21 +1,31 @@
 import { NextResponse } from "next/server";
 
+export const maxDuration = 60;
+
+type QuestionType = "mcq" | "case_study" | "short" | "long";
+type PaperFormatOption = "mixed" | "mcq" | "case_study" | "short" | "long";
+
 type TestRequestBody = {
+  studentName?: string;
   board?: string;
   standard?: string;
   subject?: string;
   syllabus?: string;
+  paperFormat?: PaperFormatOption;
   questionCount?: number;
   strictSyllabusOnly?: boolean;
+  pyqInspired?: boolean;
 };
 
 type GeneratedQuestion = {
   id: number;
-  type: "mcq" | "short" | "long";
+  type: QuestionType;
   marks: number;
   question: string;
   options?: string[];
   answer: string;
+  steps?: string[];
+  pyqTag?: string;
 };
 
 type GeminiResponse = {
@@ -28,27 +38,75 @@ type GeminiResponse = {
 };
 
 const MODELS_TO_TRY = [
+  "gemini-3.5-flash-lite",
   "gemini-3.8-flash",
   "gemini-3.5-flash",
-  "gemini-2.5-flash",
 ];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function isAllTopicsRequest(syllabus: string): boolean {
+  const normalized = syllabus.trim().toLowerCase();
+  return [
+    "all",
+    "all topics",
+    "all chapters",
+    "full syllabus",
+    "complete syllabus",
+    "whole syllabus",
+    "pura syllabus",
+    "poora syllabus",
+  ].includes(normalized);
+}
+
+function getDefaultBoardSyllabus(
+  board: string,
+  standard: string,
+  subject: string
+): string {
+  const b = board.toLowerCase();
+  const c = standard.toLowerCase();
+  const s = subject.toLowerCase();
+
+  if (b.includes("cbse") && (c.includes("10") || c.includes("x")) && (s.includes("math") || s.includes("maths"))) {
+    return [
+      "Real Numbers",
+      "Polynomials",
+      "Pair of Linear Equations in Two Variables",
+      "Quadratic Equations",
+      "Arithmetic Progressions",
+      "Triangles",
+      "Coordinate Geometry",
+      "Introduction to Trigonometry",
+      "Some Applications of Trigonometry",
+      "Circles",
+      "Areas Related to Circles",
+      "Surface Areas and Volumes",
+      "Statistics",
+      "Probability",
+    ].join(", ");
+  }
+
+  return `Complete official ${board} ${standard} ${subject} curriculum chapters and core topics.`;
+}
+
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as TestRequestBody;
+    const studentName = (body.studentName || "Student").trim();
     const board = (body.board || "CBSE").trim();
     const standard = (body.standard || "Class 10").trim();
     const subject = (body.subject || "Science").trim();
-    const syllabus = (body.syllabus || "").trim();
+    const rawSyllabus = (body.syllabus || "").trim();
+    const paperFormat: PaperFormatOption = body.paperFormat || "mixed";
     const questionCount = Math.min(
-      Math.max(Number(body.questionCount) || 5, 3),
-      15
+      Math.max(Number(body.questionCount) || 30, 30),
+      50
     );
     const strictSyllabusOnly = body.strictSyllabusOnly !== false;
+    const pyqInspired = body.pyqInspired !== false;
 
-    if (!syllabus) {
+    if (!rawSyllabus) {
       return NextResponse.json(
         { error: "Syllabus ya chapters dena zaroori hai." },
         { status: 400 }
@@ -66,12 +124,30 @@ export async function POST(req: Request) {
       );
     }
 
+    const allTopicsMode = isAllTopicsRequest(rawSyllabus);
+    const effectiveSyllabus = allTopicsMode
+      ? getDefaultBoardSyllabus(board, standard, subject)
+      : rawSyllabus;
+
+    const formatInstruction =
+      paperFormat === "mixed"
+        ? "Create a balanced Mock Test Question Paper mixing mcq (1 mark), case_study (4 marks), short (2-3 marks), and long (5 marks)."
+        : `Every question must have type "${paperFormat}" matching ${board} ${standard} marking scheme.`;
+
     const prompt = [
-      `Create ${questionCount} exam practice questions for ${board} ${standard} (${subject}).`,
+      `Create ${questionCount} exam practice questions for ${board} ${standard} (${subject}). Student name on paper: ${studentName}.`,
+      formatInstruction,
       strictSyllabusOnly
-        ? "STRICT SYLLABUS LOCK: Use ONLY topics, chapters, and subtopics explicitly present in the Syllabus below. Do NOT include any out-of-syllabus concepts, chapters, or external facts."
-        : "Focus mainly on the Syllabus below.",
-      `Syllabus:\n${syllabus}`,
+        ? "STRICT SYLLABUS LOCK: Use ONLY topics, chapters, and subtopics present in the Syllabus below. Do NOT include out-of-board or external topics."
+        : "Focus primarily on the Syllabus below.",
+      allTopicsMode
+        ? `User entered "${rawSyllabus}", so cover the full ${board} ${standard} ${subject} syllabus evenly across chapters.`
+        : "",
+      pyqInspired
+        ? "Model question phrasing, difficulty, and competency/application style after past board exam trends (PYQ-style mock questions; do not fabricate official exam year citations)."
+        : "",
+      `Syllabus:\n${effectiveSyllabus}`,
+      `For short, long, and case_study questions, provide detailed multi-step solutions in "steps" (Given, Formula/Concept, Calculation/Derivation, Conclusion) — NEVER collapse a long answer into one single line.`,
       `Return ONLY valid JSON (no markdown fences) with this exact shape:
 {
   "questions": [
@@ -79,20 +155,30 @@ export async function POST(req: Request) {
       "id": 1,
       "type": "mcq",
       "marks": 1,
+      "pyqTag": "PYQ-Style • Competency",
       "question": "string",
       "options": ["A) ...", "B) ...", "C) ...", "D) ..."],
-      "answer": "exact matching option string"
+      "answer": "A) ..."
     },
     {
       "id": 2,
-      "type": "short",
-      "marks": 2,
+      "type": "long",
+      "marks": 5,
+      "pyqTag": "PYQ-Style • Long Answer",
       "question": "string",
-      "answer": "concise model answer"
+      "steps": [
+        "Step 1: Given values / definitions...",
+        "Step 2: Formula or theorem used...",
+        "Step 3: Substitution and simplification...",
+        "Step 4: Final verification..."
+      ],
+      "answer": "Final concise conclusion"
     }
   ]
 }`,
-    ].join("\n\n");
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     let geminiRes: Response | null = null;
     let geminiData: GeminiResponse | null = null;
@@ -112,7 +198,7 @@ export async function POST(req: Request) {
             contents: [{ role: "user", parts: [{ text: prompt }] }],
             generationConfig: {
               responseMimeType: "application/json",
-              temperature: 0.3,
+              temperature: 0.35,
             },
           }),
         }
